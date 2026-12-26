@@ -68,6 +68,7 @@ MANIFEST_FILE = "posted_files.json"   # JSON record of the exact files processed
 MAX_WORKERS = 4                       # parallel posts in flight
 UPLOAD_CONCURRENCY = 3                # cap concurrent Telegram uploads (rate limits)
 MAX_PART_MB = 45                      # keep split parts under Telegram's 50MB/file limit
+TOTAL_BUDGET_MB = 48                  # whole media-group request must stay under ~50MB
 MAX_ALBUM_ITEMS = 10                  # Telegram media-group limit (items per album)
 
 # --------------------------------------------------------------- manifest
@@ -272,6 +273,27 @@ def download_video(link, out_path, quality=480):
         shutil.rmtree(tmp, ignore_errors=True)
     return out_path
 
+def compress_video(src, out_path, budget_mb):
+    """Re-encode a video to fit budget_mb (video + audio, with safety margin)."""
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", src],
+            capture_output=True, text=True).stdout.strip()
+        dur = max(float(out), 30.0)
+    except (ValueError, OSError):
+        dur = 120.0
+    # ~80% of the budget to video, ~15% to audio, leaving margin for overshoot
+    bps = int(budget_mb * 0.80 * (1 << 20) * 8 / dur)
+    abps = min(128_000, int(budget_mb * 0.15 * (1 << 20) * 8 / dur))
+    r = subprocess.run(["ffmpeg", "-y", "-i", src,
+                        "-c:v", "libx264", "-b:v", str(bps),
+                        "-c:a", "aac", "-b:a", str(abps), out_path],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError("ffmpeg compress failed: " + r.stderr[-300:])
+    return out_path
+
 def split_video(src, out_dir, mid, max_parts=MAX_ALBUM_ITEMS):
     """Losslessly split a video into parts under MAX_PART_MB (stream copy, no re-encode).
 
@@ -323,18 +345,35 @@ def process_post(post):
     elif "video" in post:
         p = os.path.join(DOWNLOAD_DIR, f"post{mid}_tg.mp4")
         tg_download(post["video"]["file_id"], p)
-        items.append(("video", p))
         tmp_files.append(p)
+        if os.path.getsize(p) > MAX_PART_MB * (1 << 20):
+            src = compress_video(p, os.path.join(DOWNLOAD_DIR, f"post{mid}_tg_small.mp4"),
+                                 MAX_PART_MB)
+            tmp_files.append(src)
+        else:
+            src = p
+        for part in split_video(src, DOWNLOAD_DIR, mid):
+            items.append(("video", part))
+            if part != src:
+                tmp_files.append(part)
 
-    # 2. download the video from the TeraBox link, splitting it if it exceeds the limit
+    # 2. download the video from the TeraBox link; compress/split it to fit the limits
     if link:
         try:
             p = download_video(link, os.path.join(DOWNLOAD_DIR, f"post{mid}_tera.mp4"))
             tmp_files.append(p)
-            for part in split_video(p, DOWNLOAD_DIR, mid,
+            used_mb = sum(os.path.getsize(f) for _, f in items) / (1 << 20)
+            budget = max(5.0, TOTAL_BUDGET_MB - used_mb)
+            if os.path.getsize(p) > budget * (1 << 20):
+                src = compress_video(p, os.path.join(DOWNLOAD_DIR, f"post{mid}_tera_small.mp4"),
+                                     min(budget, MAX_PART_MB))
+                tmp_files.append(src)
+            else:
+                src = p
+            for part in split_video(src, DOWNLOAD_DIR, mid,
                                     max_parts=max(2, MAX_ALBUM_ITEMS - len(items))):
                 items.append(("video", part))
-                if part != p:
+                if part != src:
                     tmp_files.append(part)
         except Exception as e:
             print(f"post {mid}: TeraBox download failed ({e})", flush=True)
