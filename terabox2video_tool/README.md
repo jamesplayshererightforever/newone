@@ -1,6 +1,9 @@
 # newone
 
-Two small tools for TeraBox share links and Telegram reposting.
+Two small tools for TeraBox share links and Telegram reposting, kept in
+`terabox2video_tool/`. Run them from inside that folder or from the repo
+root — config (`.env`) and data (`downloads/`, `posted_files.json`) are
+resolved relative to the tool folder.
 
 ## terabox2mp4.py
 

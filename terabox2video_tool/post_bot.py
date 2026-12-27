@@ -48,7 +48,8 @@ def _load_env(path=".env"):
     return env
 
 
-_ENV = _load_env()
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))   # tool folder: config/data resolve here, any cwd
+_ENV = _load_env(os.path.join(BASE_DIR, ".env"))
 
 
 def _cfg(key, default=""):
@@ -60,11 +61,13 @@ SOURCE = _cfg("SOURCE_CHANNEL")
 TARGET = _cfg("TARGET_CHANNEL")
 LIMIT = int(_cfg("MESSAGE_LIMIT", "10") or 10)
 DOWNLOAD_DIR = _cfg("DOWNLOAD_DIR", "./downloads")
+if not os.path.isabs(DOWNLOAD_DIR):
+    DOWNLOAD_DIR = os.path.join(BASE_DIR, DOWNLOAD_DIR)
 SKIP_NO_TERABOX = _cfg("SKIP_POSTS_WITHOUT_TERABOX", "true").lower() == "true"
 KEEP_FILES = _cfg("KEEP_DOWNLOADED_FILES", "false").lower() == "true"
 API = f"https://api.telegram.org/bot{TOKEN}"
 STATE_FILE = os.path.join(DOWNLOAD_DIR, ".processed.json")
-MANIFEST_FILE = "posted_files.json"   # JSON record of the exact files processed
+MANIFEST_FILE = os.path.join(BASE_DIR, "posted_files.json")   # JSON record of the exact files processed
 MAX_WORKERS = 4                       # parallel posts in flight
 UPLOAD_CONCURRENCY = 3                # cap concurrent Telegram uploads (rate limits)
 MAX_PART_MB = 45                      # keep split parts under Telegram's 50MB/file limit
